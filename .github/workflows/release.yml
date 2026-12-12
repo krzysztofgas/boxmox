@@ -12,9 +12,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 30
+  build:
+    strategy:
+      fail-fast: false
+      # One at a time: each job rewrites latest.json on the release, so parallel jobs could drop an entry.
+      max-parallel: 1
+      matrix:
+        include:
+          - os: macos-latest
+            args: --bundles app,dmg
+          - os: windows-latest
+            args: --bundles nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -35,4 +45,6 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           releaseId: ${{ github.event.release.id }}
-          args: --bundles app,dmg
+          args: ${{ matrix.args }}
+          # Also attach the plain boxmox.exe, which runs without installing.
+          uploadPlainBinary: ${{ matrix.os == 'windows-latest' }}

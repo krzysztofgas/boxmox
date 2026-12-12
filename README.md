@@ -52,17 +52,17 @@ The builds are unsigned: on macOS, open the app once, then go to System Settings
 
 ## Release
 
-Releases are built on your machine to save GitHub Actions minutes. Only the macOS (Apple Silicon) build runs on GitHub.
+Linux releases are built on your machine. The macOS (Apple Silicon) and Windows builds run on GitHub.
 
 ```sh
 pnpm release 0.2.0
 ```
 
-`scripts/release.sh` checks that `main` is clean and up to date, bumps the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, runs the tests, builds the Linux AppImage, deb and rpm in an Ubuntu 22.04 container (so they run on older distributions than Arch) and the Windows setup `.exe` (cross-compiled with `cargo-xwin`), signs them for the updater, commits, pushes and publishes the GitHub release with `latest.json`. Publishing the release starts `.github/workflows/release.yml`, which builds the macOS app and adds it to the same release and to `latest.json`.
+`scripts/release.sh` checks that `main` is clean and up to date, bumps the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, runs the tests, builds the Linux AppImage, deb and rpm in an Ubuntu 22.04 container (so they run on older distributions than Arch), signs them for the updater, commits, pushes and publishes the GitHub release with `latest.json`. Publishing the release starts `.github/workflows/release.yml`, which builds the macOS app, the Windows setup `.exe` and a portable `boxmox.exe` that runs without installing, and adds them to the same release and to `latest.json`. The portable `.exe` needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes. It links to the release page instead of updating itself.
 
-The script needs `gh` (logged in), `jq`, `podman` (rootless, `sudo pacman -S podman`), `makensis` (Arch: `yay -S nsis`, then copy `Stubs/*-x86-*` and `Plugins/x86-*` from the official NSIS zip of the same version into `/usr/share/nsis/`, because the AUR package ships only the amd64 ones), `cargo-xwin` (`cargo install cargo-xwin`), the `x86_64-pc-windows-msvc` Rust target and the updater signing key at `~/.tauri/boxmox.key` (or set `TAURI_SIGNING_KEY_FILE`).
+The script needs `gh` (logged in), `jq`, `podman` (rootless, `sudo pacman -S podman`) and the updater signing key at `~/.tauri/boxmox.key` (or set `TAURI_SIGNING_KEY_FILE`).
 
-The macOS build needs the same key as a repository secret, added once:
+The macOS and Windows builds need the same key as a repository secret, added once:
 
 ```sh
 gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/boxmox.key
