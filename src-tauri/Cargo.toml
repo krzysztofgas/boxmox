@@ -1,6 +1,6 @@
 [package]
 name = "boxmox"
-version = "0.1.0"
+version = "0.2.0"
 description = "Manage LXC containers on a Proxmox VE node"
 edition = "2024"
 
