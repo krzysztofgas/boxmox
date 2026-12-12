@@ -3,6 +3,9 @@ import { Config, Container, containerInterfaces, ipOf, listContainers } from "./
 import { bytes, percent, uptime, usePoll } from "./util";
 import Detail from "./Detail";
 import Create from "./Create";
+import Preferences from "./Preferences";
+import Update from "./Update";
+import { usePrefs } from "./prefs";
 
 export function Meter({ label, value, detail }: { label: string; value: number; detail: string }) {
   return (
@@ -39,15 +42,52 @@ const loadRows = async (): Promise<Row[]> => {
   return list.map((ct, i) => ({ ...ct, ip: ips[i] }));
 };
 
-function Card({ ct, index, onOpen }: { ct: Row; index: number; onOpen: () => void }) {
+const summary = (ct: Row) =>
+  `${ct.name || `CT ${ct.vmid}`}, #${ct.vmid}, ${ct.lock ? `${ct.status}, ${ct.lock}` : ct.status}${ct.ip ? `, ${ct.ip}` : ""}${
+    ct.status === "running" ? `, CPU ${(ct.cpu * 100).toFixed(0)}%` : ""
+  }, memory ${bytes(ct.mem)} of ${bytes(ct.maxmem)}`;
+
+type ItemProps = { ct: Row; index: number; onOpen: () => void };
+
+function ListRow({ ct, index, onOpen }: ItemProps) {
+  const running = ct.status === "running";
+  return (
+    <button
+      className={`row ${running ? "" : "off"}`}
+      style={{ animationDelay: `${Math.min(index, 10) * 25}ms` }}
+      aria-label={summary(ct)}
+      onClick={onOpen}
+    >
+      <span className="row-name">
+        <strong title={ct.name}>{ct.name || `CT ${ct.vmid}`}</strong>
+        <span className="muted num">#{ct.vmid}</span>
+      </span>
+      <StatusPill status={ct.status} lock={ct.lock} />
+      <span className="num muted">{ct.ip ?? "No IP"}</span>
+      <span className="row-meter">
+        <span className="num">{running ? `${(ct.cpu * 100).toFixed(0)}%` : "—"}</span>
+        <span className="bar" aria-hidden>
+          <i style={{ width: `${running ? ct.cpu * 100 : 0}%` }} />
+        </span>
+      </span>
+      <span className="row-meter">
+        <span className="num">{bytes(ct.mem)}</span>
+        <span className="bar" aria-hidden>
+          <i style={{ width: `${percent(ct.mem, ct.maxmem)}%` }} />
+        </span>
+      </span>
+      <span className="num muted">{running ? uptime(ct.uptime) : "—"}</span>
+    </button>
+  );
+}
+
+function Card({ ct, index, onOpen }: ItemProps) {
   const running = ct.status === "running";
   return (
     <button
       className={`card ${running ? "" : "off"}`}
       style={{ animationDelay: `${Math.min(index, 6) * 40}ms` }}
-      aria-label={`${ct.name || `CT ${ct.vmid}`}, #${ct.vmid}, ${ct.lock ? `${ct.status}, ${ct.lock}` : ct.status}${ct.ip ? `, ${ct.ip}` : ""}${
-        running ? `, CPU ${(ct.cpu * 100).toFixed(0)}%` : ""
-      }, memory ${bytes(ct.mem)} of ${bytes(ct.maxmem)}`}
+      aria-label={summary(ct)}
       onClick={onOpen}
     >
       <div className="card-head">
@@ -69,9 +109,11 @@ function Card({ ct, index, onOpen }: { ct: Row; index: number; onOpen: () => voi
 }
 
 export default function Containers({ config, onSettings }: { config: Config; onSettings: () => void }) {
-  const { data, error, refresh } = usePoll(loadRows, 3000);
+  const prefs = usePrefs();
+  const { data, error, refresh } = usePoll(loadRows, prefs.refreshSeconds * 1000);
   const [open, setOpen] = useState<number>();
   const [creating, setCreating] = useState(false);
+  const [settings, setSettings] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -80,20 +122,20 @@ export default function Containers({ config, onSettings }: { config: Config; onS
       if (e.key === "F5" || (mod && key === "r")) {
         e.preventDefault();
         refresh();
-      } else if (mod && key === "n" && open === undefined && !creating) {
+      } else if (mod && key === "n" && open === undefined && !creating && !settings) {
         e.preventDefault();
         setCreating(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [refresh, open, creating]);
+  }, [refresh, open, creating, settings]);
   const sorted = data && [...data].sort((a, b) => a.vmid - b.vmid);
   const running = data?.filter((c) => c.status === "running").length ?? 0;
 
   return (
     <main className="shell">
-      <div inert={open !== undefined || creating}>
+      <div inert={open !== undefined || creating || settings}>
       <header className="topbar">
         <div className="brand">
           <span className="logo" aria-hidden />
@@ -108,7 +150,7 @@ export default function Containers({ config, onSettings }: { config: Config; onS
               {running} of {data.length} running
             </span>
           )}
-          <button className="ghost icon" aria-label="Settings" title="Settings" onClick={onSettings}>
+          <button className="ghost icon" aria-label="Settings" title="Settings" onClick={() => setSettings(true)}>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
               <path d="M2 4h7M13 4h1M2 12h1M7 12h7" />
               <circle cx="11" cy="4" r="2" />
@@ -154,13 +196,21 @@ export default function Containers({ config, onSettings }: { config: Config; onS
         </div>
       )}
 
-      {!!sorted?.length && (
-        <div className="grid">
-          {sorted.map((ct, i) => (
-            <Card key={ct.vmid} ct={ct} index={i} onOpen={() => setOpen(ct.vmid)} />
-          ))}
-        </div>
-      )}
+      {!!sorted?.length &&
+        (prefs.layout === "list" ? (
+          <div key="list" className="list">
+            {sorted.map((ct, i) => (
+              <ListRow key={ct.vmid} ct={ct} index={i} onOpen={() => setOpen(ct.vmid)} />
+            ))}
+          </div>
+        ) : (
+          <div key="grid" className="grid">
+            {sorted.map((ct, i) => (
+              <Card key={ct.vmid} ct={ct} index={i} onOpen={() => setOpen(ct.vmid)} />
+            ))}
+          </div>
+        ))}
+      <Update />
       </div>
 
       {open !== undefined && (
@@ -171,6 +221,13 @@ export default function Containers({ config, onSettings }: { config: Config; onS
             setOpen(undefined);
             refresh();
           }}
+        />
+      )}
+      {settings && (
+        <Preferences
+          config={config}
+          onClose={() => setSettings(false)}
+          onConnection={onSettings}
         />
       )}
       {creating && (

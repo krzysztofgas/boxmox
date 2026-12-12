@@ -1,8 +1,8 @@
 use std::{
     collections::HashMap,
-    fs::{self, OpenOptions},
-    io::Write,
-    path::PathBuf,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -355,9 +355,84 @@ fn open_console(app: AppHandle, session: State<'_, Session>, vmid: u32) -> Resul
         .map_err(|e| format!("Cannot open the browser: {e}"))
 }
 
+const KEY_LIMIT: usize = 16 * 1024;
+const RELEASES_URL: &str = "https://github.com/krzysztofgas/boxmox/releases/latest";
+
+fn parse_public_key(data: &[u8]) -> Result<String, String> {
+    if data.len() > KEY_LIMIT {
+        return Err("This file is too large to be an SSH public key".into());
+    }
+    let text = std::str::from_utf8(data).unwrap_or_default().trim();
+    let kind = text.split_whitespace().next().unwrap_or_default();
+    if ["ssh-", "ecdsa-", "sk-"].iter().any(|p| kind.starts_with(p)) {
+        Ok(text.to_string())
+    } else {
+        Err("This file is not an SSH public key. Choose the .pub file.".into())
+    }
+}
+
+fn read_public_key(path: &Path) -> Result<String, String> {
+    let mut data = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(KEY_LIMIT as u64 + 1).read_to_end(&mut data))
+        .map_err(|e| format!("Cannot read the key file: {e}"))?;
+    parse_public_key(&data)
+}
+
+fn ssh_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path().home_dir().ok().map(|home| home.join(".ssh"))
+}
+
+#[tauri::command]
+fn default_ssh_key(app: AppHandle) -> Option<String> {
+    read_public_key(&ssh_dir(&app)?.join("id_ed25519.pub")).ok()
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn pick_ssh_key(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut dialog = app.dialog().file().set_title("Choose an SSH public key").add_filter("Public key", &["pub"]);
+    if let Some(dir) = ssh_dir(&app) {
+        dialog = dialog.set_directory(dir);
+    }
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_file())
+        .await
+        .map_err(|e| e.to_string())?;
+    picked
+        .map(|file| file.into_path().map_err(|e| e.to_string()).and_then(|path| read_public_key(&path)))
+        .transpose()
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+async fn pick_ssh_key() -> Result<Option<String>, String> {
+    Err("Choosing a key file is not supported on this device. Paste the key instead.".into())
+}
+
+#[tauri::command]
+fn can_self_update() -> bool {
+    use tauri::utils::{config::BundleType, platform::bundle_type};
+    cfg!(desktop)
+        && !cfg!(debug_assertions)
+        && matches!(
+            bundle_type(),
+            Some(BundleType::AppImage | BundleType::Deb | BundleType::Rpm | BundleType::App | BundleType::Msi | BundleType::Nsis)
+        )
+}
+
+#[tauri::command]
+fn open_releases(app: AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url(RELEASES_URL, None::<&str>)
+        .map_err(|e| format!("Cannot open the browser: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -366,6 +441,10 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Session::default())
@@ -377,7 +456,16 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_config, connect, pve, open_console])
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            connect,
+            pve,
+            open_console,
+            default_ssh_key,
+            pick_ssh_key,
+            can_self_update,
+            open_releases
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
@@ -447,5 +535,18 @@ mod tests {
         assert_eq!(describe_api_error(StatusCode::BAD_REQUEST, &body), "hostname: invalid format");
         assert!(describe_api_error(StatusCode::UNAUTHORIZED, &Value::Null).contains("token"));
         assert!(describe_api_error(StatusCode::FORBIDDEN, &Value::Null).contains("Permission"));
+    }
+
+    #[test]
+    fn validates_public_keys() {
+        let key = "ssh-ed25519 AAAAC3Nza me@host";
+        assert_eq!(parse_public_key(format!("  {key}\n").as_bytes()).unwrap(), key);
+        assert!(parse_public_key(b"ecdsa-sha2-nistp256 AAAA").is_ok());
+        assert!(parse_public_key(b"sk-ssh-ed25519@openssh.com AAAA").is_ok());
+        assert!(parse_public_key(b"-----BEGIN OPENSSH PRIVATE KEY-----").is_err());
+        assert!(parse_public_key(b"").is_err());
+        assert!(parse_public_key(&[0xff, 0xfe]).is_err());
+        let big = format!("ssh-ed25519 {}", "A".repeat(KEY_LIMIT));
+        assert!(parse_public_key(big.as_bytes()).unwrap_err().contains("too large"));
     }
 }

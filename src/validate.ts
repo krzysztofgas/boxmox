@@ -3,8 +3,14 @@ export const hostnameError = (name: string) =>
     ? undefined
     : "Use letters, digits and hyphens, without a hyphen at the start or end";
 
-export const passwordError = (password: string) =>
-  password.length >= 5 ? undefined : "Use at least 5 characters";
+export const passwordError = (password: string, hasKey: boolean) =>
+  password.length >= 5 || (hasKey && !password)
+    ? undefined
+    : password || hasKey
+      ? "Use at least 5 characters"
+      : "Use at least 5 characters, or add an SSH key";
+
+export const keyComment = (key: string) => key.trim().split(/\s+/).slice(2).join(" ") || undefined;
 
 export const sshKeyError = (key: string) =>
   !key.trim() || /^(ssh-|ecdsa-|sk-)\S+ \S+/.test(key.trim()) ? undefined : "This does not look like an SSH public key";

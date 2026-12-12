@@ -4,8 +4,10 @@ import {
   fitsArch,
   gatewayError,
   hostnameError,
+  keyComment,
   nodeArch,
   normalizeCidr,
+  passwordError,
   snapshotName,
   sshKeyError,
   templateLabel,
@@ -55,4 +57,19 @@ test("snapshot name is a valid PVE config id", () => {
   const name = snapshotName(new Date(2026, 0, 5, 3, 4, 9));
   assert.equal(name, "snap_20260105_030409");
   assert.match(name, /^[a-z][a-z0-9_-]{0,39}$/i);
+});
+
+test("password is optional only with an ssh key", () => {
+  assert.ok(passwordError("", false));
+  assert.ok(passwordError("abcd", false));
+  assert.equal(passwordError("abcde", false), undefined);
+  assert.equal(passwordError("", true), undefined);
+  assert.ok(passwordError("abcd", true));
+  assert.equal(passwordError("abcde", true), undefined);
+});
+
+test("ssh key comment", () => {
+  assert.equal(keyComment("ssh-ed25519 AAAA chris@laptop\n"), "chris@laptop");
+  assert.equal(keyComment("ssh-ed25519 AAAA my work key"), "my work key");
+  assert.equal(keyComment("ssh-ed25519 AAAA"), undefined);
 });

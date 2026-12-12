@@ -76,6 +76,10 @@ export const connect = async (config: Config) => {
 
 export const openConsole = (vmid: number) => invoke<void>("open_console", { vmid });
 
+export const defaultSshKey = () => invoke<string | null>("default_ssh_key");
+
+export const pickSshKey = () => invoke<string | null>("pick_ssh_key");
+
 export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 const call = <T>(method: string, path: string, params?: Params) =>

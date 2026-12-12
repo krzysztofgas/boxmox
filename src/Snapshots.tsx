@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Snapshot, deleteSnapshot, errorText, listSnapshots, rollbackSnapshot, takeSnapshot } from "./api";
+import HoldButton from "./HoldButton";
 import { snapshotName } from "./validate";
-
-type Pending = { name: string; action: "rollback" | "delete" };
 
 type Props = { vmid: number; running: boolean; locked: boolean; onBusy: (busy: boolean) => void; onChange: () => void };
 
@@ -14,7 +13,6 @@ const when = (snaptime?: number) =>
 export default function Snapshots({ vmid, running, locked, onBusy, onChange }: Props) {
   const [list, setList] = useState<Snapshot[]>();
   const [busy, setBusy] = useState<string>();
-  const [pending, setPending] = useState<Pending>();
   const [error, setError] = useState<string>();
 
   const load = useCallback(
@@ -32,7 +30,6 @@ export default function Snapshots({ vmid, running, locked, onBusy, onChange }: P
 
   const run = async (label: string, task: () => Promise<void>) => {
     setBusy(label);
-    setPending(undefined);
     setError(undefined);
     try {
       await task();
@@ -44,11 +41,6 @@ export default function Snapshots({ vmid, running, locked, onBusy, onChange }: P
       onChange();
     }
   };
-
-  const confirm = (snap: Snapshot) =>
-    pending?.action === "rollback"
-      ? run(`Rolling back to ${snap.name}…`, () => rollbackSnapshot(vmid, snap.name, running))
-      : run(`Deleting ${snap.name}…`, () => deleteSnapshot(vmid, snap.name));
 
   return (
     <section className="panel-section">
@@ -88,25 +80,22 @@ export default function Snapshots({ vmid, running, locked, onBusy, onChange }: P
                 <span className="muted num">{when(snap.snaptime)}</span>
               </div>
               <div className="actions">
-                {pending?.name === snap.name ? (
-                  <>
-                    <button className="danger" disabled={disabled} onClick={() => confirm(snap)}>
-                      {pending.action === "rollback" ? "Roll back, losing newer changes" : "Delete snapshot"}
-                    </button>
-                    <button className="ghost" onClick={() => setPending(undefined)}>
-                      Cancel
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button className="ghost" disabled={disabled} onClick={() => setPending({ name: snap.name, action: "rollback" })}>
-                      Roll back
-                    </button>
-                    <button className="ghost" disabled={disabled} onClick={() => setPending({ name: snap.name, action: "delete" })}>
-                      Delete
-                    </button>
-                  </>
-                )}
+                <HoldButton
+                  className="ghost"
+                  label={`roll back to ${snap.name}, losing newer changes`}
+                  disabled={disabled}
+                  onConfirm={() => run(`Rolling back to ${snap.name}…`, () => rollbackSnapshot(vmid, snap.name, running))}
+                >
+                  Hold to roll back
+                </HoldButton>
+                <HoldButton
+                  className="ghost"
+                  label={`delete snapshot ${snap.name}`}
+                  disabled={disabled}
+                  onConfirm={() => run(`Deleting ${snap.name}…`, () => deleteSnapshot(vmid, snap.name))}
+                >
+                  Hold to delete
+                </HoldButton>
               </div>
             </li>
           ))}

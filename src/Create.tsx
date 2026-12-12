@@ -5,10 +5,12 @@ import {
   Storage,
   catalog,
   createContainer,
+  defaultSshKey,
   downloadTemplate,
   errorText,
   nextId,
   nodeStatus,
+  pickSshKey,
   runAction,
   storages,
   storedTemplates,
@@ -18,6 +20,7 @@ import {
   fitsArch,
   gatewayError,
   hostnameError,
+  keyComment,
   nodeArch,
   normalizeCidr,
   passwordError,
@@ -46,6 +49,8 @@ type Form = {
 type Result = { vmid: number; ip?: string };
 
 const steps = ["Basics", "System", "Resources", "Network", "Review"];
+
+const mobile = /iPhone|iPad|Android/.test(navigator.userAgent);
 
 const GiB = 1024 ** 3;
 
@@ -112,6 +117,8 @@ export default function Create({ config, onClose }: { config: Config; onClose: (
   const [progress, setProgress] = useState<string[]>();
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState<string>();
+  const [autoKey, setAutoKey] = useState<string>();
+  const [keyFileError, setKeyFileError] = useState<string>();
   const stepRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -119,10 +126,30 @@ export default function Create({ config, onClose }: { config: Config; onClose: (
   }, [step]);
 
   useEffect(() => {
+    defaultSshKey().then((key) => {
+      if (!key) return;
+      setForm((f) => (f.sshKey ? f : { ...f, sshKey: key }));
+      setAutoKey(key);
+    }, () => {});
+  }, []);
+
+  useEffect(() => {
     loadEnv(config).then(setEnv, (err) => setError(errorText(err)));
   }, [config]);
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  const hasKey = !!form.sshKey.trim();
+
+  const chooseKey = async () => {
+    setKeyFileError(undefined);
+    try {
+      const key = await pickSshKey();
+      if (key) set("sshKey", key);
+    } catch (err) {
+      setKeyFileError(errorText(err));
+    }
+  };
 
   const maxCores = env?.node.cpuinfo.cpus ?? 1;
   const maxMemory = Math.max(512, Math.floor((env?.node.memory.total ?? 0) / 1024 ** 2 / 256) * 256);
@@ -131,7 +158,7 @@ export default function Create({ config, onClose }: { config: Config; onClose: (
   const errors = useMemo(() => {
     const cidr = normalizeCidr(form.ip);
     return [
-      { name: hostnameError(form.name), password: passwordError(form.password), sshKey: sshKeyError(form.sshKey) },
+      { name: hostnameError(form.name), password: passwordError(form.password, hasKey), sshKey: sshKeyError(form.sshKey) },
       { os: form.os ? undefined : "Choose an operating system" },
       { disk: env?.disk ? undefined : "No storage for container disks was found on this node" },
       form.staticIp
@@ -139,7 +166,7 @@ export default function Create({ config, onClose }: { config: Config; onClose: (
         : {},
       {},
     ].map((e) => Object.fromEntries(Object.entries(e).filter(([, v]) => v)) as Record<string, string>);
-  }, [form, env]);
+  }, [form, env, hasKey]);
 
   const stepErrors = errors[step];
   const show = (key: string) => (touched ? stepErrors[key] : undefined);
@@ -180,7 +207,7 @@ export default function Create({ config, onClose }: { config: Config; onClose: (
         vmid,
         hostname: form.name,
         ostemplate,
-        password: form.password,
+        password: form.password || undefined,
         "ssh-public-keys": form.sshKey.trim() || undefined,
         cores: form.cores,
         memory: form.memory,
@@ -289,7 +316,9 @@ export default function Create({ config, onClose }: { config: Config; onClose: (
                     {show("name") && <small className="field-error">{show("name")}</small>}
                   </label>
                   <label>
-                    Root password
+                    <span>
+                      Root password {hasKey && <span className="muted">(optional)</span>}
+                    </span>
                     <div className="input-row">
                       <input
                         type={showPassword ? "text" : "password"}
@@ -305,22 +334,45 @@ export default function Create({ config, onClose }: { config: Config; onClose: (
                     </div>
                     {show("password") && <small className="field-error" id="password-error">{show("password")}</small>}
                   </label>
-                  <label>
-                    <span>
-                      SSH public key <span className="muted">(optional)</span>
+                  <label htmlFor="ssh-key">
+                    <span className="meter-head">
+                      <span>
+                        SSH public key <span className="muted">(optional)</span>
+                      </span>
+                      {!mobile && (
+                        <button type="button" className="ghost small" onClick={chooseKey}>
+                          Choose file…
+                        </button>
+                      )}
                     </span>
                     <textarea
+                      id="ssh-key"
                       rows={3}
                       placeholder="ssh-ed25519 AAAA…"
                       value={form.sshKey}
-                      onChange={(e) => set("sshKey", e.target.value)}
+                      onChange={(e) => {
+                        setKeyFileError(undefined);
+                        set("sshKey", e.target.value);
+                      }}
+                      aria-label="SSH public key"
                       aria-describedby="ssh-hint"
-                      {...field("sshKey")}
+                      aria-invalid={!!(show("sshKey") || keyFileError)}
                     />
-                    {show("sshKey") && <small className="field-error">{show("sshKey")}</small>}
+                    {(show("sshKey") || keyFileError) && (
+                      <small className="field-error" role={keyFileError ? "alert" : undefined}>
+                        {show("sshKey") || keyFileError}
+                      </small>
+                    )}
+                    {autoKey && form.sshKey === autoKey && (
+                      <small className="hint">
+                        Filled in from ~/.ssh/id_ed25519.pub{keyComment(autoKey) ? ` (${keyComment(autoKey)})` : ""}.
+                      </small>
+                    )}
                     <small className="hint" id="ssh-hint" aria-hidden>
-                      Debian and Ubuntu do not let root log in over SSH with a password. Add a key to use SSH. The
-                      password works on the Proxmox console.
+                      Debian and Ubuntu do not let root log in over SSH with a password. Add a key to use SSH.{" "}
+                      {hasKey && !form.password
+                        ? "Without a password you can only log in with the key."
+                        : "The password works on the Proxmox console."}
                     </small>
                   </label>
                 </>
@@ -399,7 +451,7 @@ export default function Create({ config, onClose }: { config: Config; onClose: (
                   <div><dt>Memory</dt><dd className="num">{form.memory} MiB</dd></div>
                   <div><dt>Disk</dt><dd className="num">{form.disk} GiB on {env.disk?.storage}</dd></div>
                   <div><dt>Network</dt><dd className="num">{form.staticIp ? normalizeCidr(form.ip) : "DHCP"}</dd></div>
-                  <div><dt>SSH key</dt><dd>{form.sshKey.trim() ? "Added" : "None"}</dd></div>
+                  <div><dt>Login method</dt><dd>{hasKey ? (form.password ? "Key and password" : "Key") : "Password"}</dd></div>
                 </dl>
               )}
             </div>

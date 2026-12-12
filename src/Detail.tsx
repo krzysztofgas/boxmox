@@ -14,6 +14,7 @@ import {
 } from "./api";
 import { bytes, percent, uptime, usePoll } from "./util";
 import { Meter, StatusPill } from "./Containers";
+import HoldButton from "./HoldButton";
 import Sheet from "./Sheet";
 import Snapshots from "./Snapshots";
 
@@ -44,7 +45,6 @@ export default function Detail({ vmid, name, onClose }: { vmid: number; name?: s
   );
   const [config, setConfig] = useState<ContainerConfig>();
   const [busy, setBusy] = useState<Action | "delete">();
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string>();
   const [savingBoot, setSavingBoot] = useState(false);
   const [copied, setCopied] = useState<string>();
@@ -106,7 +106,6 @@ export default function Detail({ vmid, name, onClose }: { vmid: number; name?: s
             setError(errorText(err));
           } finally {
             setBusy(undefined);
-            setConfirmDelete(false);
           }
         };
 
@@ -143,29 +142,18 @@ export default function Detail({ vmid, name, onClose }: { vmid: number; name?: s
                   </button>
                   <button onClick={() => act("shutdown")}>Shut down</button>
                   <button onClick={() => act("reboot")}>Reboot</button>
-                  <button className="ghost" onClick={() => act("stop")}>
-                    Force stop
-                  </button>
+                  <HoldButton className="ghost" label="force stop" onConfirm={() => act("stop")}>
+                    Hold to force stop
+                  </HoldButton>
                 </>
               ) : ct ? (
                 <>
-                  <button className="primary" disabled={confirmDelete} onClick={() => act("start")}>
+                  <button className="primary" onClick={() => act("start")}>
                     Start
                   </button>
-                  {confirmDelete ? (
-                    <>
-                      <button className="ghost" autoFocus onClick={() => setConfirmDelete(false)}>
-                        Cancel
-                      </button>
-                      <button className="danger" onClick={(e) => e.detail < 2 && act("delete")}>
-                        Delete permanently
-                      </button>
-                    </>
-                  ) : (
-                    <button className="ghost" onClick={() => setConfirmDelete(true)}>
-                      Delete
-                    </button>
-                  )}
+                  <HoldButton className="danger" label="delete this container permanently" onConfirm={() => act("delete")}>
+                    Hold to delete
+                  </HoldButton>
                 </>
               ) : null}
             </fieldset>
